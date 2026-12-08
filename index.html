@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>進能服｜組織層級知識庫（3.0–3.9 中後台管理與賦能體系）</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css?v=1" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#home" class="logo">
+          <span class="logo-mark">3.X</span>
+          <span class="logo-text">
+            <strong>組織層級知識庫</strong>
+            <small>MCKINSEY 10-MIN DECKS · SUPABASE SYNC</small>
+          </span>
+        </a>
+
+        <nav id="nav" class="topnav" aria-label="主導覽">
+          <a href="#home" data-route="home">總覽搜尋</a>
+          <a href="#deck/3-0-org-overview/1" data-route="3.0">3.0 總控</a>
+          <a href="#deck/3-1-operations/1" data-route="3.1">3.1 營運</a>
+          <a href="#deck/3-2-marketing/1" data-route="3.2">3.2 行銷</a>
+          <a href="#deck/3-3-hr/1" data-route="3.3">3.3 人資</a>
+          <a href="#deck/3-4-rd/1" data-route="3.4">3.4 研發</a>
+          <a href="#deck/3-5-finance/1" data-route="3.5">3.5 財務</a>
+          <a href="#deck/3-6-it/1" data-route="3.6">3.6 資訊</a>
+          <a href="#deck/3-7-quality/1" data-route="3.7">3.7 品質</a>
+          <a href="#deck/3-8-legal/1" data-route="3.8">3.8 法務</a>
+          <a href="#deck/3-9-admin/1" data-route="3.9">3.9 總務</a>
+          <a href="#notes" data-route="notes">團隊備忘</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <a class="btn ghost sm" href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略層級 ↗</a>
+        </div>
+      </div>
+
+      <div class="status-strip">
+        <div class="status-strip-inner">
+          <span id="sync-status">直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 團隊備忘即時連線中…）</span>
+          <span class="shortcut-hint">簡報快捷鍵：<code>←</code> <code>→</code> 換頁 · <code>N</code> 講稿 · <code>F</code> 全螢幕簡報 · <code>/</code> 搜尋</span>
+        </div>
+      </div>
+    </header>
+
+    <main id="screen" class="main-container" tabindex="-1">
+      <div class="empty-box">正在載入進能服組織層級知識庫…</div>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>進能服組織層級知識庫（資料同步自 Notion 3.0–3.9 · 麥肯錫金字塔架構 · 10 份 10 分鐘簡報 × 20 張客製 SVG）</span>
+        <span>後端協作同步：Supabase · <a href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略層級知識庫</a></span>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js?v=1"></script>
+</body>
+</html>
