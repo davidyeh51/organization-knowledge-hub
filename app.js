@@ -1,16 +1,11 @@
 // 進能服組織層級知識庫（3.0–3.9）前端邏輯
-// 直接閱讀模式 · 全文即時檢索 · Supabase Postgres 團隊備忘同步（僅使用公開 Publishable Key + RLS）
-
-import { FALLBACK_DECKS } from "./decks-data.js";
+// 資安架構：Google OAuth (Supabase Auth) + Postgres SECURITY DEFINER RPC & RLS + 管理者/使用者權限分級
 
 const SUPABASE_URL = "https://cowljafosekwvxithwjd.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_YP57cbbDJSP7-PvBgtKivA_25uDcp5n";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNvd2xqYWZvc2Vrd3Z4aXRod2pkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NTYzODcsImV4cCI6MjA5NDIzMjM4N30.c8YXP7EXDeTOw-mJEmnYZ_DJeZv6Qt6HVDzEf8J2K_I";
+const GOOGLE_CLIENT_ID = "383996846126-nnif0oek12u5iat0j61tst9hfsulv2t4.apps.googleusercontent.com";
 
-const sb = window.supabase
-  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
-  : null;
+let currentRawNonce = "";
 
 const HOT_KEYWORDS = [
   "飛書", "SBU", "ERM", "Turning X", "接班", "持股信託", "IV-Curve", "杜邦", "SPV", "ISO 45001", "EHS", "8D", "Dify", "高辦"
@@ -23,41 +18,35 @@ const NOTE_LABELS = {
   question: "待討論問題",
 };
 
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+const gate = document.getElementById("gate");
+const appEl = document.getElementById("app");
 const screen = document.getElementById("screen");
 const nav = document.getElementById("nav");
-const syncStatus = document.getElementById("sync-status");
-
-function buildSearchIndex(decks) {
-  return decks.map((d) => ({
-    ...d,
-    svg_count: d.slides.filter((s) => Boolean(s.figure?.svg)).length,
-    slides: d.slides.map((s) => ({
-      ...s,
-      text: [
-        s.stage,
-        s.title,
-        s.lead,
-        ...(s.metrics || []).flatMap((m) => [m.value, m.label]),
-        ...(s.points || []).flat(),
-        s.callout ? `${s.callout.label} ${s.callout.title} ${s.callout.body}` : "",
-        s.figure ? `${s.figure.alt} ${s.figure.caption}` : "",
-        s.notes || "",
-      ].join(" "),
-    })),
-  }));
-}
+const googleBtn = document.getElementById("google-login-btn");
+const googleContainer = document.getElementById("google-signin-container");
+const loginMessage = document.getElementById("login-message");
+const validityEl = document.getElementById("validity");
+const adminLink = document.getElementById("admin-link");
+const membersNav = document.getElementById("members-nav");
+const logoutBtn = document.getElementById("logout-btn");
 
 const state = {
-  decks: buildSearchIndex(FALLBACK_DECKS),
+  token: "",
+  member: null,
+  decks: [],
+  deckMap: new Map(),
   notes: [],
-  supabaseReady: false,
   query: "",
   pillar: "",
   notesOpen: true,
   presentMode: false,
 };
 
-const deckMap = new Map(state.decks.map((d) => [d.id, d]));
+let navTicket = 0;
 
 function escapeHtml(str) {
   return String(str ?? "").replace(/[&<>"']/g, (s) => ({
@@ -82,45 +71,169 @@ function formatDateTime(iso) {
   }).format(new Date(iso));
 }
 
-// ================= SUPABASE NOTES SYNC =================
-async function loadNotesFromSupabase() {
-  if (!sb) return;
-  try {
-    const { data, error } = await sb
-      .from("org_hub_notes")
-      .select("id,deck_id,slide_index,category,body,author_label,created_at")
-      .order("created_at", { ascending: false })
-      .limit(200);
-    if (error) throw error;
-    state.notes = data || [];
-    state.supabaseReady = true;
-    if (syncStatus) {
-      syncStatus.textContent = `直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 已連線 · ${state.notes.length} 則團隊備忘）`;
-    }
-  } catch (err) {
-    state.supabaseReady = false;
-    if (syncStatus) {
-      syncStatus.textContent = `直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 離線預覽模式）`;
-    }
-  }
+function showLoginError(msg) {
+  loginMessage.textContent = msg;
+  loginMessage.hidden = false;
 }
 
-async function addNoteToSupabase({ deck_id, slide_index, category, body, author_label }) {
-  if (!sb) throw new Error("Supabase SDK 未載入");
-  const { data, error } = await sb
-    .from("org_hub_notes")
-    .insert([{ deck_id, slide_index, category, body, author_label, author_email: "" }])
-    .select("id,deck_id,slide_index,category,body,author_label,created_at")
-    .single();
-  if (error) throw error;
+function clearLoginError() {
+  loginMessage.hidden = true;
+  loginMessage.textContent = "";
+}
+
+function buildSearchIndex(decks) {
+  return decks.map((d) => ({
+    ...d,
+    svg_count: d.slides.filter((s) => Boolean(s.figure?.svg)).length,
+    slides: d.slides.map((s) => ({
+      ...s,
+      text: [
+        s.stage,
+        s.title,
+        s.lead,
+        ...(s.metrics || []).flatMap((m) => [m.value, m.label]),
+        ...(s.points || []).flat(),
+        s.callout ? `${s.callout.label} ${s.callout.title} ${s.callout.body}` : "",
+        s.figure ? `${s.figure.alt} ${s.figure.caption}` : "",
+        s.notes || "",
+      ].join(" "),
+    })),
+  }));
+}
+
+async function rpcCall(fnName, params = {}) {
+  const { data, error } = await sb.rpc(fnName, params);
+  if (error) {
+    const err = new Error(error.message || "rpc_error");
+    if ((error.message || "").includes("account_disabled") || (error.message || "").includes("forbidden")) {
+      err.status = 403;
+    } else if ((error.message || "").includes("unauthorized")) {
+      err.status = 401;
+    }
+    throw err;
+  }
   return data;
 }
 
-async function deleteNoteFromSupabase(id) {
-  if (!sb) throw new Error("Supabase SDK 未載入");
-  const { error } = await sb.from("org_hub_notes").delete().eq("id", id);
-  if (error) throw error;
+async function completeLogin(token) {
+  const boot = await rpcCall("org_hub_bootstrap");
+  // Load knowledge decks dynamically only AFTER Google Auth succeeds
+  if (!state.decks.length) {
+    const mod = await import("./decks-data.js");
+    state.decks = buildSearchIndex(mod.FALLBACK_DECKS || []);
+    state.deckMap = new Map(state.decks.map((d) => [d.id, d]));
+  }
+  state.token = token;
+  state.member = boot.member;
+  state.notes = boot.notes || [];
+
+  const isAdmin = state.member?.role === "admin";
+  adminLink.hidden = !isAdmin;
+  membersNav.hidden = !isAdmin;
+  validityEl.textContent = `Google 帳號：${state.member.label}（${state.member.email} · ${isAdmin ? "🔑 管理者" : "👤 使用者"}）`;
+
+  gate.hidden = true;
+  appEl.hidden = false;
+  clearLoginError();
+
+  if (location.hash.includes("access_token=")) {
+    history.replaceState(null, "", location.pathname + "#home");
+  }
+  await render();
 }
+
+async function logout(message = "") {
+  await sb.auth.signOut().catch(() => {});
+  state.token = "";
+  state.member = null;
+  state.notes = [];
+  document.body.classList.remove("present-mode");
+  appEl.hidden = true;
+  gate.hidden = false;
+  if (message) showLoginError(message);
+  initGoogleIdentityButton();
+}
+
+async function generateNoncePair() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const rawNonce = btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const encoded = new TextEncoder().encode(rawNonce);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+  const hashedNonce = Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return { rawNonce, hashedNonce };
+}
+
+async function handleGoogleCredentialResponse(response) {
+  clearLoginError();
+  if (!response?.credential) {
+    showLoginError("未取得 Google 登入憑證，請再試一次。");
+    return;
+  }
+  try {
+    const { data, error } = await sb.auth.signInWithIdToken({
+      provider: "google",
+      token: response.credential,
+      nonce: currentRawNonce,
+    });
+    if (error) {
+      showLoginError(`Google 登入驗證失敗：${error.message}`);
+      initGoogleIdentityButton();
+      return;
+    }
+    if (data?.session?.access_token) {
+      await completeLogin(data.session.access_token);
+    }
+  } catch (err) {
+    showLoginError(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : `登入失敗：${err.message}`);
+    initGoogleIdentityButton();
+  }
+}
+
+async function initGoogleIdentityButton(attempt = 0) {
+  if (!googleContainer) return;
+  if (!window.google?.accounts?.id) {
+    if (attempt < 30) {
+      setTimeout(() => initGoogleIdentityButton(attempt + 1), 200);
+    } else if (googleBtn) {
+      googleBtn.hidden = false;
+    }
+    return;
+  }
+  if (googleBtn) googleBtn.hidden = true;
+  const { rawNonce, hashedNonce } = await generateNoncePair();
+  currentRawNonce = rawNonce;
+
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredentialResponse,
+    nonce: hashedNonce,
+    use_fedcm_for_prompt: true,
+  });
+
+  googleContainer.innerHTML = "";
+  window.google.accounts.id.renderButton(googleContainer, {
+    theme: "outline",
+    size: "large",
+    type: "standard",
+    shape: "rectangular",
+    text: "signin_with",
+    width: 340,
+    locale: "zh_TW",
+  });
+}
+
+googleBtn.addEventListener("click", () => {
+  clearLoginError();
+  initGoogleIdentityButton(0);
+});
+
+logoutBtn.addEventListener("click", () => logout());
 
 // ================= SEARCH ENGINE =================
 function searchKnowledge(query, pillarFilter) {
@@ -163,7 +276,7 @@ function renderHome() {
     <section class="hero-banner">
       <p class="hero-eyebrow">ACMEPOINT ORGANIZATION KNOWLEDGE HUB · 3.0–3.9 SSOT</p>
       <h1>進能服・組織層級知識庫（3.0–3.9 中後台管理與賦能體系）</h1>
-      <p>依麥肯錫金字塔原理完整萃取 Notion《3.0 組織層級》至《3.9 總務行政》，涵蓋 10 份 10 分鐘高階簡報、20 張客製繪製 SVG 視覺圖表、跨模組關鍵字全文搜尋，並串接 Supabase 實現團隊決策備忘即時同步。</p>
+      <p>依麥肯錫金字塔原理完整萃取 Notion《3.0 組織層級》至《3.9 總務行政》，涵蓋 10 份 10 分鐘高階簡報、20 張客製繪製 SVG 視覺圖表、跨模組關鍵字全文搜尋，並透過 Google 帳號驗證與 Supabase RLS 保護團隊協作備忘。</p>
       <div class="hero-stats">
         <div class="hero-stat"><strong>${state.decks.length} 份</strong><span>麥肯錫 10 分鐘完整簡報</span></div>
         <div class="hero-stat"><strong>${totalSlides} 頁</strong><span>金字塔結構化簡報投影片</span></div>
@@ -257,7 +370,7 @@ function renderDeck(deck, slideNum) {
   const idx = Math.max(1, Math.min(total, slideNum));
   const slide = deck.slides[idx - 1];
   const slideNotes = state.notes.filter((n) => n.deck_id === deck.id && Number(n.slide_index) === idx);
-  const savedAuthor = localStorage.getItem("okh_author_name") || "";
+  const isAdmin = state.member?.role === "admin";
 
   screen.innerHTML = `
     <div class="deck-header">
@@ -335,7 +448,7 @@ function renderDeck(deck, slideNum) {
       <aside class="side-panel">
         <h3>📝 本頁團隊備忘（Supabase 同步）</h3>
         <form id="note-form" class="note-form">
-          <input id="note-author" class="search-input" type="text" placeholder="您的姓名／職稱（選填，預設：團隊成員）" value="${escapeHtml(savedAuthor)}" style="padding:8px 11px;font-size:13px;" />
+          <div style="font-size:12px;color:#475569;">以 <strong>${escapeHtml(state.member.label)}</strong> 身分留言</div>
           <select id="note-category" class="select-input" style="padding:8px 11px;font-size:13px;">
             <option value="decision">決策記錄</option>
             <option value="action">行動項（Next Action）</option>
@@ -351,7 +464,9 @@ function renderDeck(deck, slideNum) {
             <div class="note-item">
               <div class="note-item-head">
                 <span class="badge teal">${escapeHtml(NOTE_LABELS[n.category] || n.category)}</span>
-                <button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>
+                ${isAdmin || n.author_email?.toLowerCase() === state.member?.email?.toLowerCase()
+                  ? `<button type="button" class="btn sm" data-del-note="${n.id}" style="padding:2px 7px;font-size:11px;">刪除</button>`
+                  : ""}
               </div>
               <div>${escapeHtml(n.body)}</div>
               <div class="note-meta">${escapeHtml(n.author_label)} · ${formatDateTime(n.created_at)}</div>
@@ -384,17 +499,17 @@ function renderDeck(deck, slideNum) {
 
   document.getElementById("note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const authorLabel = document.getElementById("note-author").value.trim() || "團隊成員";
-    localStorage.setItem("okh_author_name", authorLabel);
     const category = document.getElementById("note-category").value;
     const body = document.getElementById("note-body").value.trim();
     if (!body) return;
     try {
-      const note = await addNoteToSupabase({ deck_id: deck.id, slide_index: idx, category, body, author_label: authorLabel });
+      const { note } = await rpcCall("org_hub_add_note", {
+        p_deck_id: deck.id,
+        p_slide_index: idx,
+        p_category: category,
+        p_body: body,
+      });
       state.notes.unshift(note);
-      if (syncStatus) {
-        syncStatus.textContent = `直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 已連線 · ${state.notes.length} 則團隊備忘）`;
-      }
       renderDeck(deck, idx);
     } catch (err) {
       alert(`儲存備忘失敗：${err.message}`);
@@ -405,11 +520,8 @@ function renderDeck(deck, slideNum) {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.delNote;
       try {
-        await deleteNoteFromSupabase(id);
+        await rpcCall("org_hub_delete_note", { p_note_id: id });
         state.notes = state.notes.filter((x) => x.id !== id);
-        if (syncStatus) {
-          syncStatus.textContent = `直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 已連線 · ${state.notes.length} 則團隊備忘）`;
-        }
         renderDeck(deck, idx);
       } catch (err) {
         alert(`刪除失敗：${err.message}`);
@@ -431,7 +543,7 @@ function renderAllNotes() {
       ? `<div class="empty-box">目前尚無團隊備忘。請進入任一組織職能簡報右側面板新增決策記錄、行動項或討論問題。</div>`
       : `<div class="search-hits">
           ${state.notes.map((n) => {
-            const d = deckMap.get(n.deck_id);
+            const d = state.deckMap.get(n.deck_id);
             return `
               <div class="hit-card">
                 <div>
@@ -450,35 +562,117 @@ function renderAllNotes() {
   `;
 }
 
+async function renderMembers(ticket) {
+  if (state.member?.role !== "admin") {
+    screen.innerHTML = `<div class="empty-box">此頁面僅限管理者檢視。</div>`;
+    return;
+  }
+  screen.innerHTML = `<div class="empty-box">正在載入已登入 Google 成員清單…</div>`;
+  const { members } = await rpcCall("org_hub_list_members");
+  if (ticket !== navTicket) return;
+
+  screen.innerHTML = `
+    <div class="deck-header">
+      <div>
+        <div style="font-size:12px;font-weight:800;color:#0D9488;">ADMIN ACCESS CONTROL · SUPABASE PORTAL_MEMBERS</div>
+        <h1>成員權限管理（共 ${members.length} 位）</h1>
+      </div>
+      <div class="deck-controls">
+        <a class="btn sm" href="#home">← 返回知識庫</a>
+        <a class="btn teal sm" href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">開啟帳號管理總平台 ↗</a>
+      </div>
+    </div>
+    <div class="indicator-card">
+      <p style="margin:0;font-size:13px;color:#475569;">所有透過 Google 帳號登入本知識庫的成員皆會自動記錄於此（預設身分為「使用者」）。您可隨時點擊「停用權限」立即撤銷任何非管理者帳號的存取權限。</p>
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>顯示名稱</th>
+              <th>Google Email</th>
+              <th>角色</th>
+              <th>狀態</th>
+              <th>最近使用時間</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${members.map((m) => `
+              <tr>
+                <td><strong>${escapeHtml(m.display_name || "—")}</strong></td>
+                <td>${escapeHtml(m.email)}</td>
+                <td><span class="badge ${m.role === "admin" ? "amber" : "teal"}">${m.role === "admin" ? "🔑 管理者" : "👤 使用者"}</span></td>
+                <td>${m.active ? `<span style="color:#0F766E;font-weight:700;">● 啟用中</span>` : `<span style="color:#DC2626;font-weight:700;">✕ 已停用</span>`}</td>
+                <td>${formatDateTime(m.last_used_at)}</td>
+                <td>
+                  ${m.role === "admin"
+                    ? `<span style="font-size:12px;color:#94A3B8;">管理者不可停用</span>`
+                    : `<button type="button" class="btn sm" data-toggle-member="${m.id}" data-next-active="${m.active ? "false" : "true"}">${m.active ? "停用權限" : "恢復啟用"}</button>`}
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  screen.querySelectorAll("[data-toggle-member]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.toggleMember;
+      const active = btn.dataset.nextActive === "true";
+      btn.disabled = true;
+      await rpcCall("org_hub_toggle_member", { p_member_id: id, p_active: active });
+      await renderMembers(ticket);
+    });
+  });
+}
+
 // ================= ROUTER =================
-function render() {
+async function render() {
+  if (!state.token) return;
+  const ticket = ++navTicket;
   const hash = location.hash.slice(1) || "home";
 
   for (const a of nav.querySelectorAll("a[data-route]")) {
     const r = a.dataset.route;
     const isActive = (r === "home" && (hash === "home" || hash === ""))
       || (r === "notes" && hash === "notes")
+      || (r === "members" && hash === "members")
       || (hash.startsWith(`deck/${r.replace(".", "-")}`));
     if (isActive) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
 
-  if (hash === "notes") {
-    renderAllNotes();
-  } else if (hash.startsWith("deck/")) {
-    const m = hash.match(/^deck\/([a-z0-9-]+)(?:\/(\d+))?$/);
-    const deck = m ? deckMap.get(m[1]) : null;
-    if (deck) renderDeck(deck, Number(m[2]) || 1);
-    else renderHome();
-  } else {
-    renderHome();
+  try {
+    if (hash === "notes") {
+      renderAllNotes();
+    } else if (hash === "members") {
+      await renderMembers(ticket);
+    } else if (hash.startsWith("deck/")) {
+      const m = hash.match(/^deck\/([a-z0-9-]+)(?:\/(\d+))?$/);
+      const deck = m ? state.deckMap.get(m[1]) : null;
+      if (deck) renderDeck(deck, Number(m[2]) || 1);
+      else renderHome();
+    } else {
+      renderHome();
+    }
+  } catch (err) {
+    if (ticket !== navTicket) return;
+    if (err.status === 401) {
+      await logout("Google 登入憑證已過期，請重新登入。");
+    } else if (err.status === 403) {
+      await logout("您的帳號已被管理者停用存取權限，請聯繫系統管理者。");
+    } else {
+      screen.innerHTML = `<div class="empty-box">載入發生錯誤（${escapeHtml(err.message)}），請重新整理或稍後再試。</div>`;
+    }
   }
 }
 
 window.addEventListener("hashchange", render);
 
 document.addEventListener("keydown", (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!state.token || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "Escape" && state.presentMode) {
     state.presentMode = false;
     document.body.classList.remove("present-mode");
@@ -493,7 +687,7 @@ document.addEventListener("keydown", (e) => {
   }
   const m = location.hash.match(/^#deck\/([a-z0-9-]+)\/(\d+)$/);
   if (!m) return;
-  const deckObj = deckMap.get(m[1]);
+  const deckObj = state.deckMap.get(m[1]);
   if (!deckObj) return;
   const cur = Number(m[2]);
   if (e.key === "ArrowRight" && cur < deckObj.slides.length) location.hash = `#deck/${deckObj.id}/${cur + 1}`;
@@ -508,6 +702,28 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Render immediately from bundled decks, then hydrate Supabase team notes
-render();
-loadNotesFromSupabase().then(() => render());
+// Listen for Supabase Auth state changes
+sb.auth.onAuthStateChange(async (event, session) => {
+  if (session?.access_token && !state.token) {
+    try {
+      await completeLogin(session.access_token);
+    } catch (err) {
+      await logout(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : "驗證失敗，請重新以 Google 帳號登入。");
+    }
+  }
+});
+
+// Initial session check
+(async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session?.access_token && !state.token) {
+    try {
+      await completeLogin(session.access_token);
+      return;
+    } catch (err) {
+      await logout(err.status === 403 ? "您的帳號已被管理者停用存取權限。" : "登入狀態已失效，請重新以 Google 帳號登入。");
+      return;
+    }
+  }
+  initGoogleIdentityButton();
+})();

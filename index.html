@@ -8,18 +8,55 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=1" />
+  <link rel="stylesheet" href="./style.css?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
-  <div id="app" class="app-shell">
+  <!-- ================= GOOGLE AUTH GATE ================= -->
+  <section id="gate" class="gate">
+    <div class="gate-card">
+      <div class="gate-brand">
+        <span class="brand-badge">ACMEPOINT ORGANIZATION HUB</span>
+        <h1>進能服・組織層級知識庫</h1>
+        <p class="gate-sub">3.0 總控｜3.1 營運｜3.2 行銷｜3.3 人資｜3.4 研發｜3.5 財務｜3.6 資訊｜3.7 品質｜3.8 法務｜3.9 總務</p>
+      </div>
+
+      <div class="gate-security-note">
+        <strong>🔒 Google 帳號資安控管已啟用</strong><br />
+        未驗證前不會載入任何公司組織制度內容。您的 Google 帳號（管理者）具備完整管理權限，其餘成員登入後自動配發為「使用者」並由後端記錄與控管。
+      </div>
+
+      <div id="google-signin-container" style="display:flex;justify-content:center;min-height:44px;margin-bottom:8px;"></div>
+
+      <button id="google-login-btn" type="button" class="btn-google" hidden>
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>重新載入 Google 登入按鈕</span>
+      </button>
+
+      <p id="login-message" class="login-message" role="alert" hidden></p>
+
+      <div class="gate-footer">
+        <span>Supabase Auth + RLS 嚴格保護</span>
+        <a href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener">帳號管理平台 ↗</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= APP SHELL ================= -->
+  <div id="app" class="app-shell" hidden>
     <header class="topbar">
       <div class="topbar-inner">
         <a href="#home" class="logo">
           <span class="logo-mark">3.X</span>
           <span class="logo-text">
             <strong>組織層級知識庫</strong>
-            <small>MCKINSEY 10-MIN DECKS · SUPABASE SYNC</small>
+            <small>MCKINSEY 10-MIN DECKS · GOOGLE AUTH SECURED</small>
           </span>
         </a>
 
@@ -36,33 +73,34 @@
           <a href="#deck/3-8-legal/1" data-route="3.8">3.8 法務</a>
           <a href="#deck/3-9-admin/1" data-route="3.9">3.9 總務</a>
           <a href="#notes" data-route="notes">團隊備忘</a>
+          <a id="members-nav" href="#members" data-route="members" hidden>成員管理</a>
         </nav>
 
         <div class="topbar-actions">
-          <a class="btn ghost sm" href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略層級 ↗</a>
+          <a class="btn ghost sm" href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略 ↗</a>
+          <a id="admin-link" class="btn ghost sm" href="https://davidyeh51.github.io/account-admin/" target="_blank" rel="noopener" hidden>帳號平台 ↗</a>
+          <button id="logout-btn" type="button" class="btn ghost sm">登出</button>
         </div>
       </div>
 
       <div class="status-strip">
         <div class="status-strip-inner">
-          <span id="sync-status">直接閱讀模式 · 同步自 Notion 3.0–3.9（Supabase 團隊備忘即時連線中…）</span>
+          <span id="validity">Google 帳號驗證中…</span>
           <span class="shortcut-hint">簡報快捷鍵：<code>←</code> <code>→</code> 換頁 · <code>N</code> 講稿 · <code>F</code> 全螢幕簡報 · <code>/</code> 搜尋</span>
         </div>
       </div>
     </header>
 
-    <main id="screen" class="main-container" tabindex="-1">
-      <div class="empty-box">正在載入進能服組織層級知識庫…</div>
-    </main>
+    <main id="screen" class="main-container" tabindex="-1"></main>
 
     <footer class="footer">
       <div class="footer-inner">
         <span>進能服組織層級知識庫（資料同步自 Notion 3.0–3.9 · 麥肯錫金字塔架構 · 10 份 10 分鐘簡報 × 20 張客製 SVG）</span>
-        <span>後端協作同步：Supabase · <a href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略層級知識庫</a></span>
+        <span>權限控管：Google OAuth + Supabase RLS · <a href="https://davidyeh51.github.io/strategy-knowledge-hub/" target="_blank" rel="noopener">1.X 策略層級知識庫</a></span>
       </div>
     </footer>
   </div>
 
-  <script type="module" src="./app.js?v=1"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>
