@@ -119,7 +119,7 @@ async function completeLogin(token) {
   const boot = await rpcCall("org_hub_bootstrap");
   // Load knowledge decks dynamically only AFTER Google Auth succeeds
   if (!state.decks.length) {
-    const mod = await import("./decks-data.js");
+    const mod = await import("./decks-data.js?v=2");
     state.decks = buildSearchIndex(mod.FALLBACK_DECKS || []);
     state.deckMap = new Map(state.decks.map((d) => [d.id, d]));
   }
